@@ -1,67 +1,84 @@
 
 import requests
-import re
-from urllib.parse import urljoin
+import json
 
-url = "https://www.soundofhope.org/post/951264"
+URL = "https://www.soundofhope.org/graphql"
 
-headers = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/130.0.0.0 Safari/537.36"
-    )
+QUERY = """
+query PAGE_DATA(
+  $term: String!
+  $cursor: Int!
+  $device: String!
+  $count: Int!
+) {
+  term_of_page(
+    cursor: $cursor,
+    term: $term,
+    device: $device,
+    count: $count
+  ) {
+    cursor
+    hasNextPage
+    postList {
+      img
+      postId
+      postTitle
+      postDate
+      termId
+      postTitle_gb @client
+    }
+  }
+}
+"""
+
+payload = {
+    "operationName": "PAGE_DATA",
+    "query": QUERY,
+    "variables": {
+        "term": "5",
+        "cursor": 0,
+        "device": "d",
+        "count": 10
+    }
 }
 
-session = requests.Session()
-session.headers.update(headers)
+headers = {
+    "User-Agent": "Mozilla/5.0",
+    "Content-Type": "application/json",
+    "Accept": "application/json",
+    "Origin": "https://www.soundofhope.org",
+    "Referer": "https://www.soundofhope.org/term/5"
+}
 
-print("正在读取可访问的文章页面...")
-r = session.get(url, timeout=30)
-r.raise_for_status()
+try:
+    response = requests.post(
+        URL,
+        json=payload,
+        headers=headers,
+        timeout=30
+    )
 
-print("文章页面读取成功，长度：", len(r.text))
+    print("HTTP 状态码：", response.status_code)
+    print("返回内容：", response.text[:5000])
 
-scripts = re.findall(
-    r'<script[^>]+src=["\']([^"\']+\.js[^"\']*)["\']',
-    r.text
-)
+    response.raise_for_status()
 
-scripts = list(dict.fromkeys(
-    urljoin(url, item) for item in scripts
-))
+    data = response.json()
 
-print("找到 JavaScript 文件：", len(scripts))
+    if data.get("errors"):
+        print("GraphQL 错误：", data["errors"])
+    else:
+        result = data.get("data", {}).get("term_of_page", {})
+        posts = result.get("postList", [])
 
-keywords = [
-    "term_of_page",
-    "postinfo",
-    "TermOfPage",
-]
+        print("\n成功取得新闻数量：", len(posts))
+        print("是否还有下一页：", result.get("hasNextPage"))
 
-found = False
+        for post in posts:
+            print(
+                post.get("postId"),
+                post.get("postTitle_gb") or post.get("postTitle")
+            )
 
-for i, js_url in enumerate(scripts, 1):
-    try:
-        response = session.get(js_url, timeout=30)
-        if response.status_code != 200:
-            continue
-
-        content = response.text
-
-        for keyword in keywords:
-            pos = content.find(keyword)
-
-            if pos >= 0:
-                found = True
-                print("\n" + "=" * 60)
-                print("文件：", js_url)
-                print("找到关键词：", keyword)
-                print("相关代码：")
-                print(content[max(0, pos - 500):pos + 1500])
-
-    except Exception as e:
-        print("文件读取失败：", js_url, repr(e))
-
-if not found:
-    print("\n暂时没有在 JavaScript 文件中找到目标接口定义。")
+except Exception as e:
+    print("测试失败：", repr(e))
