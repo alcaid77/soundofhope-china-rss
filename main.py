@@ -1,66 +1,84 @@
 
-import requests
+from playwright.sync_api import sync_playwright
 from bs4 import BeautifulSoup
 import json
 import re
+import time
 
 URL = "https://www.soundofhope.org/term/5"
 
-headers = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/131.0.0.0 Safari/537.36"
-    ),
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-}
+print("开始使用 Chromium 浏览器访问希望之声中国栏目...")
 
-print("开始读取希望之声中国栏目...")
+with sync_playwright() as p:
+    browser = p.chromium.launch(
+        headless=True,
+        args=["--no-sandbox"]
+    )
 
-response = requests.get(URL, headers=headers, timeout=30)
+    page = browser.new_page(
+        locale="zh-CN",
+        user_agent=(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/131.0.0.0 Safari/537.36"
+        )
+    )
 
-print("HTTP状态码:", response.status_code)
-print("网页长度:", len(response.text))
-response.raise_for_status()
+    try:
+        response = page.goto(
+            URL,
+            wait_until="domcontentloaded",
+            timeout=60000
+        )
 
-soup = BeautifulSoup(response.text, "html.parser")
+        print("HTTP状态码:", response.status if response else "未知")
 
-print("\n网页标题:")
-print(soup.title.get_text(strip=True) if soup.title else "未找到")
+        page.wait_for_timeout(8000)
 
-print("\n检查网页元数据...")
-for tag in soup.find_all("meta"):
-    key = tag.get("property") or tag.get("name")
-    if key and key in [
-        "description", "og:title", "og:description",
-        "og:url", "og:type"
-    ]:
-        print(key, "=", tag.get("content", ""))
+        html = page.content()
+        print("网页长度:", len(html))
 
-print("\n检查 Next.js 数据...")
-next_data = soup.find("script", id="__NEXT_DATA__")
+        print("\n网页标题:")
+        print(page.title())
 
-if next_data:
-    data = json.loads(next_data.string or next_data.get_text())
-    print("找到 Next.js 数据")
-    print(json.dumps(data, ensure_ascii=False)[:12000])
-else:
-    print("没有找到 __NEXT_DATA__")
+        soup = BeautifulSoup(html, "html.parser")
 
-print("\n检查新闻链接...")
-count = 0
+        print("\n网页摘要信息:")
+        for tag in soup.find_all("meta"):
+            key = tag.get("property") or tag.get("name")
+            if key in [
+                "description",
+                "og:title",
+                "og:description"
+            ]:
+                print(key, "=", tag.get("content", ""))
 
-for a in soup.find_all("a", href=True):
-    href = a["href"]
-    title = a.get_text(" ", strip=True)
+        print("\n正在检查新闻链接...")
+        count = 0
 
-    if title and len(title) > 8:
-        if "soundofhope.org" in href or href.startswith("/"):
-            print(title[:100], "=>", href)
-            count += 1
+        for a in soup.find_all("a", href=True):
+            title = a.get_text(" ", strip=True)
+            href = a["href"]
 
-    if count >= 30:
-        break
+            if title and len(title) > 8:
+                if "soundofhope.org" in href or href.startswith("/"):
+                    print(title[:120], "=>", href)
+                    count += 1
 
-print("\n探测完成")
+            if count >= 30:
+                break
+
+        print("\n新闻链接数量:", count)
+
+        print("\n检查页面中的结构化数据...")
+        for script in soup.find_all("script"):
+            if script.get("type") == "application/ld+json":
+                print(script.get_text()[:3000])
+
+        if count == 0:
+            print("\n没有发现新闻链接，可能仍然受到网站限制。")
+
+    finally:
+        browser.close()
+
+print("\n浏览器探测结束")
