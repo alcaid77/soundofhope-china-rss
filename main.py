@@ -1,84 +1,90 @@
 
-from playwright.sync_api import sync_playwright
-from bs4 import BeautifulSoup
-import json
+import requests
 import re
-import time
+import json
 
-URL = "https://www.soundofhope.org/term/5"
+URLS = [
+    "https://www.soundofhope.org/term/5",
+    "https://www.soundofhope.org/post/951264",
+]
 
-print("开始使用 Chromium 浏览器访问希望之声中国栏目...")
+headers = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/130.0.0.0 Safari/537.36"
+    ),
+    "Accept": (
+        "text/html,application/xhtml+xml,application/xml;"
+        "q=0.9,image/avif,image/webp,*/*;q=0.8"
+    ),
+    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+    "Referer": "https://www.soundofhope.org/",
+}
 
-with sync_playwright() as p:
-    browser = p.chromium.launch(
-        headless=True,
-        args=["--no-sandbox"]
-    )
+session = requests.Session()
+session.headers.update(headers)
 
-    page = browser.new_page(
-        locale="zh-CN",
-        user_agent=(
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/131.0.0.0 Safari/537.36"
-        )
-    )
+for url in URLS:
+    print("\n" + "=" * 60)
+    print("测试网址：", url)
 
     try:
-        response = page.goto(
-            URL,
-            wait_until="domcontentloaded",
-            timeout=60000
+        response = session.get(url, timeout=30)
+        print("HTTP 状态码：", response.status_code)
+        print("网页长度：", len(response.text))
+        print("最终网址：", response.url)
+
+        if response.status_code != 200:
+            print("网页访问失败，返回内容：")
+            print(response.text[:500])
+            continue
+
+        match = re.search(
+            r'<script[^>]+id="__NEXT_DATA__"[^>]*>(.*?)</script>',
+            response.text,
+            re.S
         )
 
-        print("HTTP状态码:", response.status if response else "未知")
+        if not match:
+            print("没有找到 __NEXT_DATA__")
+            continue
 
-        page.wait_for_timeout(8000)
+        data = json.loads(match.group(1))
+        print("成功读取 __NEXT_DATA__")
 
-        html = page.content()
-        print("网页长度:", len(html))
+        state = data.get("props", {}).get(
+            "apolloState", {}
+        )
 
-        print("\n网页标题:")
-        print(page.title())
+        if "/term/5" in url:
+            items = [
+                (key, value)
+                for key, value in state.items()
+                if ".postList." in key
+                and "term_of_page" in key
+            ]
 
-        soup = BeautifulSoup(html, "html.parser")
+            print("中国栏目新闻数量：", len(items))
 
-        print("\n网页摘要信息:")
-        for tag in soup.find_all("meta"):
-            key = tag.get("property") or tag.get("name")
-            if key in [
-                "description",
-                "og:title",
-                "og:description"
-            ]:
-                print(key, "=", tag.get("content", ""))
+            for key, item in items[:3]:
+                print(
+                    "新闻：",
+                    item.get("postTitle_gb"),
+                    "| ID：",
+                    item.get("postId")
+                )
 
-        print("\n正在检查新闻链接...")
-        count = 0
+        else:
+            for key, item in state.items():
+                if "postinfo" in key and isinstance(item, dict):
+                    if item.get("postId") == 951264:
+                        print("找到文章详情：")
+                        print("标题：", item.get("postTitle_gb"))
+                        print("摘要：", item.get("postBrief_gb"))
+                        break
+            else:
+                print("没有直接找到文章详情记录")
 
-        for a in soup.find_all("a", href=True):
-            title = a.get_text(" ", strip=True)
-            href = a["href"]
-
-            if title and len(title) > 8:
-                if "soundofhope.org" in href or href.startswith("/"):
-                    print(title[:120], "=>", href)
-                    count += 1
-
-            if count >= 30:
-                break
-
-        print("\n新闻链接数量:", count)
-
-        print("\n检查页面中的结构化数据...")
-        for script in soup.find_all("script"):
-            if script.get("type") == "application/ld+json":
-                print(script.get_text()[:3000])
-
-        if count == 0:
-            print("\n没有发现新闻链接，可能仍然受到网站限制。")
-
-    finally:
-        browser.close()
-
-print("\n浏览器探测结束")
+    except Exception as e:
+        print("请求异常：", repr(e))
