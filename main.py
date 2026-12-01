@@ -25,7 +25,6 @@ query PAGE_DATA(
       postTitle
       postDate
       termId
-      postTitle_gb @client
     }
   }
 }
